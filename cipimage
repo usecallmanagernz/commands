@@ -5,7 +5,6 @@
 # the GNU General Public License Version 2.
 
 import sys
-import os.path
 import getopt
 import traceback
 
@@ -18,14 +17,14 @@ class ProgramError(Exception):
 
 def convert_png(png_file):
     try:
-        image = Image.open(png_file, formats = ['PNG'])
+        image = Image.open(png_file, formats = ["PNG"])
     except UnidentifiedImageError:
-        raise ProgramError(f'Invalid PNG image: {png_file}')
+        raise ProgramError(f"Invalid PNG image: {png_file}")
     except (FileNotFoundError, PermissionError, IsADirectoryError) as error:
-        raise ProgramError(f'{error.strerror}: {error.filename}')
+        raise ProgramError(f"{error.strerror}: {error.filename}")
 
     # Convert to grayscale then convert to palette based
-    image = image.convert(mode = 'L').convert(mode = 'P', colors = 4)
+    image = image.convert(mode = "L").convert(mode = "P", colors = 4)
 
     byte = 0
     slot = 0
@@ -39,12 +38,12 @@ def convert_png(png_file):
             slot += 2
 
             if slot == 8 or (y == image.height - 1 and x == image.width - 1):
-                print(f'{byte:02X}', end = '')
+                print(f"{byte:02X}", end = "")
 
                 byte = 0
                 slot = 0
 
-    print('')
+    print("")
 
 
 def convert_cip(cip_data, width, height, png_file):
@@ -57,96 +56,93 @@ def convert_cip(cip_data, width, height, png_file):
             byte >>= 2
 
     if len(pixels) < width * height:
-        raise ProgramError(f'Invalid CIP data length: {len(pixels)}')
+        raise ProgramError(f"Invalid CIP data length: {len(pixels)}")
 
-    image = Image.new(mode = 'L', size = (width, height), color = 0)
+    image = Image.new(mode = "L", size = (width, height), color = 0)
 
     for y in range(0, height):
         for x in range(0, width):
             image.putpixel((x, y), pixels[(y * width) + x])
 
     try:
-        image.save(png_file, 'PNG')
+        image.save(png_file, "PNG")
     except (PermissionError, IsADirectoryError) as error:
-        raise ProgramError(f'{error.strerror}: {error.filename}')
+        raise ProgramError(f"{error.strerror}: {error.filename}")
 
-    print(f'Saved {png_file}')
+    print(f"Saved {png_file}")
 
 
 def main():
     try:
-        short_options = 'd:w:h:H'
-        long_options = ['data=', 'width=', 'height=', 'help']
-
         try:
-            options, arguments = getopt.gnu_getopt(sys.argv[1:], short_options, long_options)
+            options, arguments = getopt.gnu_getopt(sys.argv[1:], "", [
+                "data=",
+                "width=",
+                "height=",
+                "help"
+            ])
         except getopt.GetoptError as error:
-            raise ProgramError(error.msg[0].upper() + error.msg[1:] +
-                               '. Try \'' + os.path.basename(sys.argv[0]) + ' --help\' for more information')
+            raise ProgramError(error.msg[0].upper() + error.msg[1:] + ". Try 'cipimage --help' for more information")
 
-        png_file = None
         cip_data = None
         width = None
         height = None
         help = False
 
         for option, argument in options:
-            if option in ('-d', '--data'):
-                cip_data = argument
+            match option, argument:
+                case "--width", width:
+                    try:
+                        width = int(width)
 
-            elif option in ('-w', '--width'):
-                width = argument
+                        if width < 1:
+                            raise ValueError
 
-                try:
-                    width = int(width)
+                    except ValueError:
+                        raise ProgramError(f"Invalid width: {width}")
 
-                    if width < 1:
-                        raise ValueError
+                case "--height", height:
+                    try:
+                        height = int(height)
 
-                except ValueError:
-                    raise ProgramError(f'Invalid width: {width}')
+                        if height < 1:
+                            raise ValueError
 
-            elif option in ('-h', '--height'):
-                height = argument
+                    except ValueError:
+                        raise ProgramError(f"Invalid height: {height}")
 
-                try:
-                    height = int(height)
-
-                    if height < 1:
-                        raise ValueError
-
-                except ValueError:
-                    raise ProgramError(f'Invalid height: {height}')
-
-            elif option in ('-H', '--help'):
-                help = True
+                case "---data", cip_data:
+                    pass
+                case "--help", "":
+                    help = True
 
         if help:
-            print('Usage: ' + os.path.basename(sys.argv[0]) + ' PNG-FILE\n'
-                  'Convert a PNG into an grayscale 4-color CIP image.\n'
-                  '\n'
-                  '  -d, --data DATA        convert CIP image data to PNG\n'
-                  '  -w, --width WIDTH      width of the CIP image\n'
-                  '  -h, --height HEIGHT    height of the CIP image\n'
-                  '  -H, --help             print this help and exit\n'
-                  '\n')
+            print("Usage: cipimage [OPTIONS] PNG-FILE\n"
+                  "Convert a PNG into an grayscale 4-color CIP image.\n"
+                  "\n"
+                  "Available OPTIONS:\n"
+                  "\n"
+                  "  --data DATA        Convert CIP image data to PNG\n"
+                  "  --width WIDTH      Width of the CIP image\n"
+                  "  --height HEIGHT    Height of the CIP image\n"
+                  "  --help             Print this help and exit")
 
             return
 
         if not len(arguments):
-            raise ProgramError('No image specified')
+            raise ProgramError("No image specified")
 
-        png_file = arguments[0]
+        png_file = arguments.pop(0)
 
-        if not png_file.endswith('.png'):
-            raise ProgramError(f'File name does not end with .png: {png_file}')
+        if not png_file.endswith(".png"):
+            raise ProgramError(f"File name does not end with .png: {png_file}")
 
-        if cip_data is not None:
-            if width is None:
-                raise ProgramError('No width specified')
+        if cip_data:
+            if not width:
+                raise ProgramError("No width specified")
 
-            if height is None:
-                raise ProgramError('No height specified')
+            if not height:
+                raise ProgramError("No height specified")
 
             convert_cip(cip_data, width, height, png_file)
         else:
@@ -163,5 +159,5 @@ def main():
     exit(0)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

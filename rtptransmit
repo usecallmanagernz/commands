@@ -5,8 +5,6 @@
 # the GNU General Public License Version 2.
 
 import sys
-import os
-import os.path
 import re
 import getopt
 import traceback
@@ -17,17 +15,19 @@ import concurrent.futures
 import requests
 import requests.auth
 import requests.adapters
-from lxml import etree
-from lxml.builder import E as tag
-import gi; gi.require_version('Gst', '1.0')
+
+from lxml import etree as ElementParser
+from lxml.builder import E as ElementBuilder
+
+import gi; gi.require_version("Gst", "1.0")
 from gi.repository import GLib, Gst
 
 
 CGI_ERRORS = {
-    '1': 'Error parsing CiscoIPPhone object',
-    '2': 'Error framing CiscoIPPhone object',
-    '3': 'Internal file error',
-    '4': 'Authentication error'
+    "1": "Error parsing CiscoIPPhone object",
+    "2": "Error framing CiscoIPPhone object",
+    "3": "Internal file error",
+    "4": "Authentication error"
 }
 
 
@@ -37,53 +37,54 @@ class ProgramError(Exception):
 
 class HTTPSAdapter(requests.adapters.HTTPAdapter):
     def init_poolmanager(self, *args, **kwargs):
-        kwargs['assert_hostname'] = False
-
+        kwargs["assert_hostname"] = False
         super().init_poolmanager(*args, **kwargs)
 
 
 def cgi_execute(hostname, timeout, username, password, certificate_file, xml):
-    if username != '':
-        authentication = requests.auth.HTTPBasicAuth(username, password)
+    if username and password:
+        basic_auth = requests.auth.HTTPBasicAuth(username, password)
     else:
-        authentication = None
+        basic_auth = None
 
-    scheme = 'https' if certificate_file else 'http'
+    scheme = "https" if certificate_file else "http"
 
     try:
         session = requests.Session()
-        session.mount('https://', HTTPSAdapter())
+        session.mount("https://", HTTPSAdapter())
 
-        response = session.post(f'{scheme}://{hostname}/CGI/Execute',
-                                timeout = timeout, auth = authentication, verify = certificate_file, data = {'XML': xml})
+        response = session.post(f"{scheme}://{hostname}/CGI/Execute",
+            timeout = timeout, auth = basic_auth, verify = certificate_file, data = {"XML": xml})
 
     except requests.RequestException as error:
         raise ProgramError(error)
 
     if response.status_code != 200:
-        raise ProgramError(f'{response.status_code} {response.reason}')
+        raise ProgramError(f"{response.status_code} {response.reason}")
 
-    if response.headers['Content-Type'][0:8] != 'text/xml':
-        raise ProgramError('Invalid content type: ' + response.headers['Content-Type'])
+    if response.headers["Content-Type"][0:8] != "text/xml":
+        raise ProgramError("Invalid content type: " + response.headers["Content-Type"])
 
     return response.content
 
 
 def start_rtp(targets, multicast_address, port, timeout, username, password, certificate_file, volume, priority):
-    if multicast_address is not None:
-        url = 'RTPMRx:' + multicast_address
+    if multicast_address:
+        url = f"RTPMRx:{multicast_address}"
     else:
         # Find our source address using the first target hostname
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp_socket:
             udp_socket.connect((next(iter(targets)), 0))
             source_address, _ = udp_socket.getsockname()
 
-            url = 'RTPRx:' + source_address
+            url = f"RTPRx:{source_address}"
 
-    url += ':' + str(port) + ':' + (str(volume) if volume != -1 else '')
+    url += f":{port}" + (f":{volume}" if volume != -1 else "")
 
-    document = tag('CiscoIPPhoneExecute', tag('ExecuteItem', {'URL': url, 'Priority': str(priority)}))
-    xml = etree.tostring(document, xml_declaration = True, encoding = 'UTF-8', pretty_print = True).decode()
+    document = ElementBuilder("CiscoIPPhoneExecute",
+        ElementBuilder("ExecuteItem", {"URL": url, "Priority": str(priority)}))
+
+    xml = ElementParser.tostring(document, xml_declaration = True, encoding = "UTF-8", pretty_print = True).decode()
 
     with concurrent.futures.ThreadPoolExecutor(max_workers = 32) as executor:
         futures = {}
@@ -96,75 +97,59 @@ def start_rtp(targets, multicast_address, port, timeout, username, password, cer
             hostname = futures[future]
 
             try:
-                document = etree.fromstring(future.result())
+                document = ElementParser.fromstring(future.result())
 
-                if document.tag == 'CiscoIPPhoneError':
-                    number = document.get('Number', '')
+                if document.tag == "CiscoIPPhoneError":
+                    number = document.get("Number", "")
 
-                    raise ProgramError(f'CGI execute {hostname}: ' + CGI_ERRORS.get(number, f'Code {number}'))
+                    raise ProgramError(f"CGI execute {hostname}: " + CGI_ERRORS.get(number, f"Code {number}"))
 
             except Exception as error:
-                # Remove address so we don't try and send it audio
+                # Remove address so we don"t try and send it audio
                 targets.remove(hostname)
 
-                print(f'Error: {error}')
+                print(f"Error: {error}")
 
 
 def stream_rtp(targets, multicast_address, port, wav_file):
     Gst.init(None)
 
-    file_src = Gst.ElementFactory.make('filesrc', None)
+    if not (file_src := Gst.ElementFactory.make("filesrc", None)):
+        raise ProgramError("Missing filesrc plugin")
 
-    if file_src is None:
-        raise ProgramError('Missing filesrc plugin')
+    file_src.set_property("location", wav_file)
 
-    file_src.set_property('location', wav_file)
+    if not (wav_parse := Gst.ElementFactory.make("wavparse", None)):
+        raise ProgramError("Missing wavparse plugin")
 
-    wav_parse = Gst.ElementFactory.make('wavparse', None)
+    if not (audio_convert := Gst.ElementFactory.make("audioconvert", None)):
+        raise ProgramError("Missing audioconvert plugin")
 
-    if wav_parse is None:
-        raise ProgramError('Missing wavparse plugin')
+    if not (audio_resample := Gst.ElementFactory.make("audioresample", None)):
+        raise ProgramError("Missing audioresample plugin")
 
-    audio_convert = Gst.ElementFactory.make('audioconvert', None)
+    if not (caps_filter := Gst.Caps.from_string("audio/x-raw,channels=1,rate=8000")):
+        raise ProgramError("Unable to parse caps")
 
-    if audio_convert is None:
-        raise ProgramError('Missing audioconvert plugin')
+    if not (mulaw_enc := Gst.ElementFactory.make("mulawenc", None)):
+        raise ProgramError("Missing mulawenc plugin")
 
-    audio_resample = Gst.ElementFactory.make('audioresample', None)
+    if not (rtp_pcmu_pay := Gst.ElementFactory.make("rtppcmupay", None)):
+        raise ProgramError("No rtppcmupay plugin")
 
-    if audio_resample is None:
-        raise ProgramError('Missing audioresample plugin')
+    rtp_pcmu_pay.set_property("pt", 0)
+    rtp_pcmu_pay.set_property("min-ptime", 20000000)
+    rtp_pcmu_pay.set_property("max-ptime", 20000000)
 
-    caps_filter = Gst.Caps.from_string('audio/x-raw,channels=1,rate=8000')
+    if not (udp_sink := Gst.ElementFactory.make("udpsink", None)):
+        raise ProgramError("Missing udpsink plugin")
 
-    if caps_filter is None:
-        raise ProgramError('Unable to parse caps')
-
-    mulaw_enc = Gst.ElementFactory.make('mulawenc', None)
-
-    if mulaw_enc is None:
-        raise ProgramError('Missing mulawenc plugin')
-
-    rtp_pcmu_pay = Gst.ElementFactory.make('rtppcmupay', None)
-
-    if rtp_pcmu_pay is None:
-        raise ProgramError('No rtppcmupay plugin')
-
-    rtp_pcmu_pay.set_property('pt', 0)
-    rtp_pcmu_pay.set_property('min-ptime', 20000000)
-    rtp_pcmu_pay.set_property('max-ptime', 20000000)
-
-    udp_sink = Gst.ElementFactory.make('udpsink', None)
-
-    if udp_sink is None:
-        raise ProgramError('Missing udpsink plugin')
-
-    if multicast_address is not None:
-        udp_sink.set_property('clients', f'{multicast_address}:{port}')
+    if multicast_address:
+        udp_sink.set_property("clients", f"{multicast_address}:{port}")
     else:
-        udp_sink.set_property('clients', ','.join([f'{hostname}:{port}' for hostname in targets]))
+        udp_sink.set_property("clients", ",".join([f"{hostname}:{port}" for hostname in targets]))
 
-    udp_sink.set_property('sync', True)
+    udp_sink.set_property("sync", True)
 
     def bus_message(self, message, main_loop):
         if message.type == Gst.MessageType.EOS:
@@ -174,15 +159,14 @@ def stream_rtp(targets, multicast_address, port, wav_file):
             error, reason = message.parse_error()
             main_loop.quit()
 
-            print(f'Error streaming {error}: {reason}', file = sys.stderr)
+            print(f"Error streaming {error}: {reason}", file = sys.stderr)
 
     main_loop = GLib.MainLoop()
-
-    pipeline = Gst.Pipeline.new('pipeline')
+    pipeline = Gst.Pipeline.new("pipeline")
     bus = pipeline.get_bus()
 
     bus.add_signal_watch()
-    bus.connect('message', bus_message, main_loop)
+    bus.connect("message", bus_message, main_loop)
 
     pipeline.add(file_src)
     pipeline.add(wav_parse)
@@ -202,10 +186,10 @@ def stream_rtp(targets, multicast_address, port, wav_file):
     mulaw_enc.link(rtp_pcmu_pay)
     rtp_pcmu_pay.link(udp_sink)
 
-    if multicast_address is not None:
-        print(f'Streaming {wav_file}: {multicast_address}')
+    if multicast_address:
+        print(f"Streaming {wav_file}: {multicast_address}")
     else:
-        print(f'Streaming {wav_file}: ' + ', '.join(targets))
+        print(f"Streaming {wav_file}: " + ", ".join(targets))
 
     pipeline.set_state(Gst.State.PLAYING)
     main_loop.run()
@@ -214,8 +198,10 @@ def stream_rtp(targets, multicast_address, port, wav_file):
 
 def stop_rtp(targets, timeout, username, password, certificate_file):
     # RTPRx:Stop will stop both unicast and multicast streams
-    document = tag('CiscoIPPhoneExecute', tag('ExecuteItem', {'URL': 'RTPRx:Stop', 'Priority': '0'}))
-    xml = etree.tostring(document, xml_declaration = True, encoding = 'UTF-8', pretty_print = True).decode()
+    document = ElementBuilder("CiscoIPPhoneExecute",
+        ElementBuilder("ExecuteItem", {"URL": "RTPRx:Stop", "Priority": "0"}))
+
+    xml = ElementParser.tostring(document, xml_declaration = True, encoding = "UTF-8", pretty_print = True).decode()
 
     with concurrent.futures.ThreadPoolExecutor(max_workers = 32) as executor:
         futures = {}
@@ -228,27 +214,33 @@ def stop_rtp(targets, timeout, username, password, certificate_file):
             hostname = futures[future]
 
             try:
-                document = etree.fromstring(future.result())
+                document = ElementParser.fromstring(future.result())
 
-                if document.tag == 'CiscoIPPhoneError':
-                    number = document.get('Number', '')
+                if document.tag == "CiscoIPPhoneError":
+                    number = document.get("Number", "")
 
-                    raise ProgramError(f'CGI execute {hostname}: ' + CGI_ERRORS.get(number, f'Code {number}'))
+                    raise ProgramError(f"CGI execute {hostname}: " + CGI_ERRORS.get(number, f"Code {number}"))
 
             except Exception as error:
-                print(f'Error: {error}')
+                print(f"Error: {error}")
 
 
 def main():
     try:
-        short_options = 'f:t:m:P:v:e:u:p:c:H'
-        long_options = ['file=', 'timeout=', 'multicast=', 'port=', 'volume=', 'priority=', 'username=', 'password=', 'certificate=', 'help']
-
         try:
-            options, arguments = getopt.gnu_getopt(sys.argv[1:], short_options, long_options)
+            options, arguments = getopt.gnu_getopt(sys.argv[1:], "", [
+                "timeout=",
+                "multicast=",
+                "port=",
+                "volume=",
+                "priority=",
+                "username=",
+                "password=",
+                "certificate=",
+                "help"
+            ])
         except getopt.GetoptError as error:
-            raise ProgramError(error.msg[0].upper() + error.msg[1:] +
-                               '. Try \'' + os.path.basename(sys.argv[0]) + ' --help\' for more information')
+            raise ProgramError(error.msg[0].upper() + error.msg[1:] + ". Try 'rtptransmit --help' for more information")
 
         wav_file = None
         timeout = 3
@@ -256,124 +248,120 @@ def main():
         port = 20480
         volume = -1
         priority = 0
-        username = ''
-        password = ''
+        username = None
+        password = None
         certificate_file = None
         help = False
 
         for option, argument in options:
-            if option in ('-f', '--file'):
-                wav_file = argument
+            match option, argument:
+                case "--timeout", timeout:
+                    try:
+                        timeout = int(timeout)
 
-            elif option in ('-t', '--timeout'):
-                timeout = argument
+                        if timeout < 1:
+                            raise ValueError
 
-                try:
-                    timeout = int(timeout)
+                    except ValueError:
+                        raise ProgramError(f"Invalid timeout: {timeout}")
 
-                    if timeout < 1:
-                        raise ValueError
+                case "--multicast", multicast_address:
+                    try:
+                        multicast_address = ipaddress.IPv4Address(multicast_address)
 
-                except ValueError:
-                    raise ProgramError(f'Invalid timeout: {timeout}')
+                        if not multicast_address.is_multicast:
+                            raise ipaddress.AddressValueError
 
-            elif option in ('-m', '--multicast'):
-                multicast_address = argument
+                    except ipaddress.AddressValueError:
+                        raise ProgramError(f"Invalid multicast IP address: {multicast_address}")
 
-                try:
-                    multicast_address = ipaddress.IPv4Address(multicast_address)
+                    multicast_address = multicast_address.compressed
 
-                    if not multicast_address.is_multicast:
-                        raise ipaddress.AddressValueError
+                case "--port", port:
+                    try:
+                        port = int(port)
 
-                except ipaddress.AddressValueError:
-                    raise ProgramError(f'Invalid multicast IP address: {multicast_address}')
+                        if port < 20480 or port > 32768 or port % 2:
+                            raise ValueError
 
-                multicast_address = multicast_address.compressed
+                    except ValueError:
+                        raise ProgramError(f"Invalid port: {port}")
 
-            elif option in ('-P', '--port'):
-                port = argument
+                case "--volume", volume:
+                    try:
+                        volume = int(volume)
 
-                try:
-                    port = int(port)
+                        if volume < 0 or volume > 100:
+                            raise ValueError
 
-                    if port < 20480 or port > 32768 or port % 2:
-                        raise ValueError
+                    except ValueError:
+                        raise ProgramError(f"Invalid volume: {volume}")
 
-                except ValueError:
-                    raise ProgramError(f'Invalid port: {port}')
+                case "--priority", priority:
+                    try:
+                        priority = int(priority)
 
-            elif option in ('-v', '--volume'):
-                volume = argument
+                        if priority < 0 or priority > 2:
+                            raise ValueError
 
-                try:
-                    volume = int(volume)
+                    except ValueError:
+                        raise ProgramError(f"Invalid priority: {priority}")
 
-                    if volume < 0 or volume > 100:
-                        raise ValueError
 
-                except ValueError:
-                    raise ProgramError(f'Invalid volume: {volume}')
-
-            elif option in ('-e', '--priority'):
-                priority = argument
-
-                try:
-                    priority = int(priority)
-
-                    if priority < 0 or priority > 2:
-                        raise ValueError
-
-                except ValueError:
-                    raise ProgramError(f'Invalid priority: {priority}')
-
-            elif option in ('-u', '--username'):
-                username = argument
-
-            elif option in ('-p', '--password'):
-                password = argument
-
-            elif option in ('-c', '--certificate'):
-                certificate_file = argument
-
-            elif option in ('-H', '--help'):
-                help = True
+                case "--username", username:
+                    pass
+                case "--password", password:
+                    pass
+                case "--certificate", certificate_file:
+                    pass
+                case "--help", "":
+                    help = True
 
         if help:
-            print('Usage: ' + os.path.basename(sys.argv[0]) + ' -f FILE [OPTIONS] TARGET-HOST...\n'
-                  'Transmit RTP to one or more Cisco IP Phones.\n'
-                  '\n'
-                  '  -f, --file FILE                .wav file to stream\n'
-                  '  -t, --timeout TIMEOUT          request timeout in seconds (default 3)\n'
-                  '  -m, --multicast ADDRESS        multicast the stream instead of using multiple unicast streams\n'
-                  '  -P, --port PORT                destination port on phone (default 20480)\n'
-                  '  -v, --volume VOLUME            volume percent (1-100) on phone\n'
-                  '  -e, --priority PRIORITY        execution priority (default 0)\n'
-                  '  -u, --username USERNAME        authentication username\n'
-                  '  -p, --password PASSWORD        authentication password\n'
-                  '  -c, --certificate CERT-FILE    connect using HTTPS and verify using certificate\n'
-                  '  -H, --help                     print this help and exit\n'
-                  '\n'
-                  'PRIORITY is either 0 (immediately), 1 (when idle) or 2 (only if idle).\n')
+            print("Usage: rtptransmit WAV-FILE [OPTIONS] TARGET-HOST...\n"
+                  "Transmit RTP to one or more Cisco IP Phones.\n"
+                  "\n"
+                  "Avalable OPTIONS:\n"
+                  "\n"
+                  "  --timeout TIMEOUT          Request timeout in seconds (default 3)\n"
+                  "  --multicast ADDRESS        Multicast the stream instead of using multiple unicast streams\n"
+                  "  --port PORT                Destination port on phone (default 20480)\n"
+                  "  --volume VOLUME            Bolume percent (1-100) on phone\n"
+                  "  --priority PRIORITY        Execution priority (default 0)\n"
+                  "  --username USERNAME        Authentication username\n"
+                  "  --password PASSWORD        Authentication password\n"
+                  "  --certificate CERT-FILE    Connect using HTTPS and verify using certificate\n"
+                  "  --help                     Print this help and exit\n"
+                  "\n"
+                  "WAV-FILE is the .wav file to stream.\n"
+                  "\n"
+                  "PRIORITY is either 0 (immediately), 1 (when idle) or 2 (only if idle).")
 
             return
 
+        if username and not password:
+            raise ProgramError("No password specified")
+
         if not len(arguments):
-            raise ProgramError('No target hosts specified')
+            raise ProgramError("No .wav file specified")
+
+        wav_file = arguments.pop(0)
+
+        if not wav_file.endswith((".wav", ".WAV")):
+            raise ProgramError(f"File name does not end with .wav: {wav_file}")
+
+        if not len(arguments):
+            raise ProgramError("No target hosts specified")
 
         targets = set()
 
-        for hostname in arguments:
-            if not re.search(r'(?xi) ^ (?: [a-z0-9\-]+ \. )* [a-z0-9\-]+ $', hostname):
-                raise ProgramError(f'Invalid target host: {hostname}')
+        while len(arguments):
+            hostname = arguments.pop(0)
+
+            if not re.search(r"(?xi) ^ (?: [a-z0-9\-]+ \. )* [a-z0-9\-]+ $", hostname):
+                raise ProgramError(f"Invalid target host: {hostname}")
 
             targets.add(hostname)
-
-        if wav_file is None:
-            raise ProgramError('No .wav file specified')
-
-        if not wav_file.endswith(('.wav', '.WAV')):
-            raise ProgramError(f'File name does not end with .wav: {wav_file}')
 
         # Hosts that retured an error will be removed from the list
         start_rtp(targets, multicast_address, port, timeout, username, password, certificate_file, volume, priority)
@@ -382,7 +370,7 @@ def main():
             try:
                 stream_rtp(targets, multicast_address, port, wav_file)
             except Exception as error:
-                print(f'{error}', file = sys.stderr)
+                print(f"{error}", file = sys.stderr)
 
             stop_rtp(targets, timeout, username, password, certificate_file)
 
@@ -397,5 +385,5 @@ def main():
     exit(0)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

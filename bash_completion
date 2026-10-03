@@ -4,7 +4,7 @@ _cgiexecute_completion() {
     COMPREPLY=()
 
     if [[ ${2:0:1} = - ]]; then
-        COMPREPLY=($(compgen -W "--host --timeout --username --password --certificate --help" -- "$2"))
+        COMPREPLY=($(compgen -W "--timeout --username --password --certificate --help" -- "$2"))
     elif [[ $3 = --certificate ]]; then
         COMPREPLY=($(compgen -f -- "$2"))
     else
@@ -74,7 +74,7 @@ complete -F _rtptransmit_completion rtptransmit
 
 _screenshot_completion() {
     if [[ ${2:0:1} = - ]]; then
-        COMPREPLY=($(compgen -W "--host --timeout --username --password --certificate --help" -- "$2"))
+        COMPREPLY=($(compgen -W "--timeout --username --password --certificate --help" -- "$2"))
     elif [[ $3 = --certificate ]]; then
         COMPREPLY=($(compgen -f -- "$2"))
     fi
@@ -86,7 +86,7 @@ complete -F _screenshot_completion screenshot
 
 _setbackground_completion() {
     if [[ ${2:0:1} = - ]]; then
-        COMPREPLY=($(compgen -W "--host --timeout --username --password --certificate --help" -- "$2"))
+        COMPREPLY=($(compgen -W "--timeout --username --password --certificate --help" -- "$2"))
     elif [[ $3 = --certificate ]]; then
         COMPREPLY=($(compgen -f -- "$2"))
     fi
@@ -98,7 +98,7 @@ complete -F _setbackground_completion setbackground
 
 _setringtone_completion() {
     if [[ ${2:0:1} = - ]]; then
-        COMPREPLY=($(compgen -W "--host --timeout --username --password --certificate --help" -- "$2"))
+        COMPREPLY=($(compgen -W "--timeout --username --password --certificate --help" -- "$2"))
     elif [[ $3 = --certificate ]]; then
         COMPREPLY=($(compgen -f -- "$2"))
     fi
@@ -110,7 +110,7 @@ complete -F _setringtone_completion setringtone
 
 _xmlinfo_completion() {
     if [[ ${2:0:1} = - ]]; then
-        COMPREPLY=($(compgen -W "--host --timeout --username --password --certificate --help" -- "$2"))
+        COMPREPLY=($(compgen -W "--timeout --username --password --certificate --help" -- "$2"))
     elif [[ $3 = --certificate ]]; then
         COMPREPLY=($(compgen -f -- "$2"))
     else
